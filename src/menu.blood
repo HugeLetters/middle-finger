@@ -50,6 +50,9 @@ pub extern service AppKit {
     @objc("addItem:") priv fn add_item(menu: Object, item: Object)
     @objc("setAutoenablesItems:") priv fn set_auto_enable(menu: Object, on: bool)
     @objc("setDelegate:") priv fn set_delegate(menu: Object, delegate: Object)
+    @objc("setAutosaveName:") priv fn remember_as(item: Object, name: Object)
+    @objc("isVisible") priv fn visible(item: Object) -> bool
+    @objc("setVisible:") priv fn set_visible(item: Object, on: bool)
     @objc("setMenu:") priv fn set_menu(item: Object, menu: Object)
     @objc("setTarget:") priv fn set_target(item: Object, target: Object)
     @objc("setTitle:") priv fn set_title(item: Object, title: Object)
@@ -81,6 +84,8 @@ pub extern service AppKit {
     @c_symbol("middlefinger_presses") priv fn on_presses() -> std.ffi.CFn<fn(Object, Selector, Object) -> ()>
     @c_symbol("middlefinger_allow") priv fn on_allow() -> std.ffi.CFn<fn(Object, Selector, Object) -> ()>
     @c_symbol("middlefinger_login") priv fn on_login() -> std.ffi.CFn<fn(Object, Selector, Object) -> ()>
+    @c_symbol("middlefinger_hide") priv fn on_hide() -> std.ffi.CFn<fn(Object, Selector, Object) -> ()>
+    @c_symbol("middlefinger_reopen") priv fn on_reopen() -> std.ffi.CFn<fn(Object, Selector, Object, bool) -> bool>
     @c_symbol("middlefinger_quit") priv fn on_quit() -> std.ffi.CFn<fn(Object, Selector, Object) -> ()>
     @c_symbol("middlefinger_wake") priv fn on_wake() -> std.ffi.CFn<fn(Object, Selector, Object) -> ()>
     @c_symbol("middlefinger_leave") priv fn on_leave() -> std.ffi.CFn<fn(Object, Selector, Object) -> ()>
@@ -93,6 +98,7 @@ pub struct Menu {
     priv pad: Trackpad
     /// Whether the trackpad is reporting touches.
     priv reading: bool
+    priv item: Object = NIL
     priv button: Object = NIL
     priv state: Object = NIL
     priv allow: Object = NIL
@@ -122,6 +128,8 @@ priv fn make_target(menu: std.ffi.MutPtr<Menu>) -> Object needs { AppKit, std.Un
     let _ = AppKit.add_method(cls, AppKit.selector(c"presses:"), AppKit.on_presses().raw(), types)
     let _ = AppKit.add_method(cls, AppKit.selector(c"allow:"), AppKit.on_allow().raw(), types)
     let _ = AppKit.add_method(cls, AppKit.selector(c"login:"), AppKit.on_login().raw(), types)
+    let _ = AppKit.add_method(cls, AppKit.selector(c"hide:"), AppKit.on_hide().raw(), types)
+    let _ = AppKit.add_method(cls, AppKit.selector(c"applicationShouldHandleReopen:hasVisibleWindows:"), AppKit.on_reopen().raw(), c"B@:@B")
     let _ = AppKit.add_method(cls, AppKit.selector(c"quit:"), AppKit.on_quit().raw(), types)
     let _ = AppKit.add_method(cls, AppKit.selector(c"wake:"), AppKit.on_wake().raw(), types)
     let _ = AppKit.add_method(cls, AppKit.selector(c"leave:"), AppKit.on_leave().raw(), types)
@@ -156,6 +164,8 @@ pub fn run_menu(session: std.ffi.MutPtr<Session>, pad: Trackpad, reading: bool) 
 
     let fits_content: f64 = -1.0
     let item = AppKit.retain(AppKit.status_item(AppKit.system_bar(AppKit.bar_class()), fits_content))
+    // macOS remembers under this name whether the icon is hidden.
+    AppKit.remember_as(item, text(c"icon"))
     let button = AppKit.button(item)
     AppKit.set_image(button, icon())
     AppKit.set_menu(item, menu)
@@ -167,9 +177,10 @@ pub fn run_menu(session: std.ffi.MutPtr<Session>, pad: Trackpad, reading: bool) 
     let pause = line(menu, target, c"Pause", c"pause:")
     let presses = line(menu, target, c"Turn Presses Back On", c"presses:")
     let login = line(menu, target, c"Start at Login", c"login:")
+    let _ = line(menu, target, c"Hide Icon (open the app again to show it)", c"hide:")
     AppKit.add_item(menu, AppKit.separator(AppKit.item_class()))
     let _ = line(menu, target, c"Quit", c"quit:")
-    place.write(Menu { button, state, allow, pause, presses, login, ..place.read() })
+    place.write(Menu { item, button, state, allow, pause, presses, login, ..place.read() })
     refresh(place.read())
 
     let center = AppKit.notifications(AppKit.shared_workspace(AppKit.workspace_class()))
@@ -178,6 +189,11 @@ pub fn run_menu(session: std.ffi.MutPtr<Session>, pad: Trackpad, reading: bool) 
     AppKit.observe(center, target, wake, text(c"NSWorkspaceSessionDidBecomeActiveNotification"), .None)
     AppKit.observe(center, target, AppKit.selector(c"leave:"), text(c"NSWorkspaceSessionDidResignActiveNotification"), .None)
 
+    // Something needs the user's attention, so a hidden icon comes back.
+    if !AppKit.trusted() || !reading {
+        AppKit.set_visible(item, true)
+    }
+    AppKit.set_delegate(app, target)
     if !AppKit.trusted() { let _ = AppKit.ask_for_trust() }
     AppKit.run(app)
 }
@@ -245,6 +261,18 @@ priv fn login_method(target: Object, _name: Selector, _sender: Object) {
         let _ = if AppKit.login_status(service) == LOGIN_ENABLED { AppKit.login_off(service, 0) } else { AppKit.login_on(service, 0) }
         refresh(menu_of(target).read())
     }
+}
+
+@c_fn("middlefinger_hide")
+priv fn hide_method(target: Object, _name: Selector, _sender: Object) {
+    provide { std.Unsafe, AppKit } { AppKit.set_visible(menu_of(target).read().item, false) }
+}
+
+/// The app was opened while already running, which is how a hidden icon comes back.
+@c_fn("middlefinger_reopen")
+priv fn reopen_method(target: Object, _name: Selector, _app: Object, _windows: bool) -> bool {
+    provide { std.Unsafe, AppKit } { AppKit.set_visible(menu_of(target).read().item, true) }
+    false
 }
 
 @c_fn("middlefinger_quit")

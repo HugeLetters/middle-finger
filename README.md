@@ -15,6 +15,8 @@ If you use another app for three-finger middle clicks, quit it first, or every t
 
 To open the app automatically, choose **Start at Login** in its menu bar menu.
 
+You can hide the icon from the same menu. To bring it back, open the app again.
+
 ## Build
 
 Install [Blood](https://github.com/anomalyco/blood) 0.0.24, then:
