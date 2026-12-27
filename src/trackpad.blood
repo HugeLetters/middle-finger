@@ -68,6 +68,9 @@ pub fn Trackpad.open() -> Trackpad needs { MultitouchSys } {
     Trackpad { device: MultitouchSys.create(create), register, start, stop }
 }
 
+/// Our own clock, in ms.
+pub fn uptime() -> f64 needs { MultitouchSys } { MultitouchSys.clock(UPTIME).to_f64() / 1000000.0 }
+
 pub layer TouchSource.Trackpad(pad: view Trackpad): TouchSource needs { MultitouchSys } {
     fn start(session: std.ffi.MutPtr<Session>) -> bool {
         if pad.device == 0 { return false }
@@ -84,8 +87,10 @@ pub layer TouchSource.Trackpad(pad: view Trackpad): TouchSource needs { Multitou
 @c_fn("middlefinger_frame")
 priv fn on_frame(_device: u64, touches: u64, count: i32, time: f64, _frame: i32, session: u64) {
     provide { std.Unsafe } {
-        provide { MultitouchSys, EventSys, ClickOutput.System } {
-            let frame = Frame { time: time * 1000.0, arrived: MultitouchSys.clock(UPTIME).to_f64() / 1000000.0 }
+        let s: std.ffi.MutPtr<Session> = std.ffi.MutPtr.from_raw(session)
+        let now = s.read()
+        provide { MultitouchSys, EventSys, ClickOutput.System, HookSys, ClickHook.System(now.hook) } {
+            let frame = Frame { time: time * 1000.0, arrived: uptime() }
             if touches != 0 && count > 0 {
                 let list: std.ffi.Ptr<MtTouch> = std.ffi.Ptr.from_raw(touches)
                 for i in 0..count.to_u64() {
@@ -95,8 +100,7 @@ priv fn on_frame(_device: u64, touches: u64, count: i32, time: f64, _frame: i32,
                     }
                 }
             }
-            let s: std.ffi.MutPtr<Session> = std.ffi.MutPtr.from_raw(session)
-            s.read().touched(frame)
+            now.touched(frame)
         }
     }
 }

@@ -17,9 +17,17 @@ pub struct TapLimits {
     pub lag: f64 = 40.0
 }
 
+/// When a click counts as a press.
+@derive(Copy)
+pub struct PressLimits {
+    /// How soon after the first finger lands the click must come, in ms. The click hook is off after that.
+    pub wait: f64 = 500.0
+}
+
 @derive(Copy)
 pub struct Settings {
     pub tap: TapLimits = TapLimits {}
+    pub press: PressLimits = PressLimits {}
 }
 
 /// Where settings come from. Saved settings would be another layer.

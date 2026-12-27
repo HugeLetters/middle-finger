@@ -46,3 +46,59 @@ test "no scroll, pinch, click or resting hand is a tap" {
 test "at most one recorded press looks like a tap" {
     provide { std.sys.Host } { assert taps_in("presses")? <= 1 }
 }
+
+/// Counts how often the hook is switched on, and how many frames it stays on.
+@derive(Copy)
+priv struct Armings {
+    count: u64 = 0
+    frames: u64 = 0
+    on: bool = false
+}
+
+priv layer ClickHook.Fake(log: view std.ffi.MutPtr<Armings>): ClickHook needs { std.Unsafe } {
+    fn arm(_at: f64) {
+        let a = log.read()
+        if !a.on { a.count += 1 }
+        a.frames += 1
+        a.on = true
+        log.write(a)
+    }
+    fn disarm() { log.write(Armings { on: false, ..log.read() }) }
+}
+
+priv layer ClickOutput.None: ClickOutput {
+    fn middle_click() {}
+    fn real_clicks() -> u32 { 0 }
+}
+
+priv fn armings_in(name: str) -> Armings needs { std.sys.Fs, std.Unsafe, Heap } fails { std.sys.IoError, std.Malformed, std.Overflow } {
+    let text = std.sys.Fs.read_text("testdata/$name.txt")?
+    let log = lasting(Armings {})
+    let session = Session.new(Settings {})
+    provide { ClickHook.Fake(log), ClickOutput.None } {
+        for line in text.lines() {
+            if !line.is_empty() { session.touched(parse_frame(line)?) }
+        }
+    }
+    log.read()
+}
+
+test "the click hook is on for every recorded press" {
+    provide { std.sys.Host, std.Unsafe, Heap } {
+        let a = armings_in("presses")?
+        assert a.count == 24
+        assert !a.on
+    }
+}
+
+test "the click hook is hardly ever on otherwise" {
+    provide { std.sys.Host, std.Unsafe, Heap } {
+        let other = armings_in("other")?
+        assert other.count <= 1
+        assert !other.on
+        // A swipe can't be told from a press until it moves: a few frames of 8 ms each.
+        let swipes = armings_in("swipes")?
+        assert swipes.frames <= 52 * 8
+        assert !swipes.on
+    }
+}

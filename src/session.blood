@@ -10,6 +10,7 @@ pub struct Session {
     priv rules: std.ffi.MutPtr<ClickRules>
     /// Written once, before any touch arrives.
     priv settings: std.ffi.MutPtr<Settings>
+    pub hook: Hook
 }
 
 @derive(Copy)
@@ -17,6 +18,8 @@ priv struct TouchState {
     recogniser: Recogniser = Recogniser {}
     /// Real clicks counted when the third finger landed.
     clicks: u32 = 0
+    /// Whether the last frame armed the click hook.
+    armed: bool = false
 }
 
 /// When a tap may click. Per-app exceptions would go here.
@@ -39,7 +42,7 @@ pub fn lasting<T: std.Copy>(move value: T) -> std.ffi.MutPtr<T> needs { std.Unsa
 }
 
 pub fn Session.new(settings: Settings) -> Session needs { std.Unsafe, Heap } {
-    Session { touch: lasting(TouchState {}), rules: lasting(ClickRules {}), settings: lasting(settings) }
+    Session { touch: lasting(TouchState {}), rules: lasting(ClickRules {}), settings: lasting(settings), hook: Hook.new() }
 }
 
 pub fn Session.rules(s: Session) -> ClickRules needs { std.Unsafe } { s.rules.read() }
@@ -47,13 +50,19 @@ pub fn Session.rules(s: Session) -> ClickRules needs { std.Unsafe } { s.rules.re
 pub fn Session.set_rules(s: Session, rules: ClickRules) needs { std.Unsafe } { s.rules.write(rules) }
 
 /// Every touch source calls this with each frame, always from one thread.
-pub fn Session.touched(s: Session, frame: Frame) needs { std.Unsafe, ClickOutput } {
+pub fn Session.touched(s: Session, frame: Frame) needs { std.Unsafe, ClickOutput, ClickHook } {
     let state = s.touch.read()
-    let gesture = state.recogniser.step(s.settings.read().tap, frame)
+    let settings = s.settings.read()
+    let gesture = state.recogniser.step(settings.tap, frame)
+    let allowed = s.rules().allow()
+    let arm = allowed && state.recogniser.may_press(settings.tap, settings.press, frame)
+    if arm { ClickHook.arm(frame.arrived) }
+    if !arm && state.armed { ClickHook.disarm() }
+    state.armed = arm
     if gesture == .Began { state.clicks = ClickOutput.real_clicks() }
     s.touch.write(state)
     // A press looks like a quick tap, but macOS has already clicked for it.
-    if gesture == .Tap && s.rules().allow() && ClickOutput.real_clicks() == state.clicks {
+    if gesture == .Tap && allowed && ClickOutput.real_clicks() == state.clicks {
         ClickOutput.middle_click()
     }
 }

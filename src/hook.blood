@@ -1,0 +1,149 @@
+/// Replaces a three-finger press's ordinary click. See docs/adr/0001 for why the hook is off
+/// except while three fingers rest on the trackpad.
+namespace middlefinger
+
+pub service ClickHook {
+    /// Three fingers rest on the trackpad: a click now is a press. Called again with each frame,
+    /// since `at`, in ms, is what keeps the hook armed.
+    fn arm(at: f64)
+    fn disarm()
+}
+
+/// The hook's state. Each block has one writer, except that `owed` and `failed` are also cleared elsewhere.
+@derive(Copy)
+pub struct Hook {
+    /// The event tap, or 0 while there is none.
+    priv tap: std.ffi.MutPtr<u64>
+    /// When a frame last armed the hook, or 0. Written by the thread touches arrive on.
+    priv armed: std.ffi.MutPtr<f64>
+    /// We took a click's button-down, so its button-up is ours too. Written by the hook's thread.
+    priv owed: std.ffi.MutPtr<bool>
+    /// macOS switched the hook off for being too slow. Only the user switches it back on.
+    priv failed: std.ffi.MutPtr<bool>
+}
+
+pub fn Hook.new() -> Hook needs { std.Unsafe, Heap } {
+    let none: u64 = 0
+    let never: f64 = 0.0
+    Hook { tap: lasting(none), armed: lasting(never), owed: lasting(false), failed: lasting(false) }
+}
+
+pub fn Hook.ready(h: Hook) -> bool needs { std.Unsafe } { h.tap.read() != 0 }
+
+pub fn Hook.failed(h: Hook) -> bool needs { std.Unsafe } { h.failed.read() }
+
+pub fn Hook.forgive(h: Hook) needs { std.Unsafe } { h.failed.write(false) }
+
+/// What to do with an event the hook was handed.
+@derive(Copy, Eq, Show)
+pub enum Answer {
+    Pass
+    /// Pass it on and switch the hook off: it should have been off already.
+    PassAndStop
+    Take
+    TakeAndClick
+    TakeAndStop
+}
+
+priv const LEFT_BUTTON_DOWN: u32 = 1
+priv const LEFT_BUTTON_UP: u32 = 2
+priv const LEFT_BUTTON_DRAGGED: u32 = 6
+priv const TIMED_OUT: u32 = 0xFFFFFFFE
+
+/// Frames come every 8 ms. After this many ms without one, we no longer know where the fingers are.
+priv const FRESH: f64 = 100.0
+
+pub fn Hook.answer(h: Hook, kind: u32, now: f64) -> Answer needs { std.Unsafe } {
+    let at = h.armed.read()
+    let armed = at != 0.0 && now - at <= FRESH
+    let owed = h.owed.read()
+    if kind == TIMED_OUT {
+        h.failed.write(true)
+        h.owed.write(false)
+        return .Pass
+    }
+    if kind == LEFT_BUTTON_DOWN {
+        h.owed.write(armed)
+        return if armed { .TakeAndClick } else { .PassAndStop }
+    }
+    if !owed { return .Pass }
+    if kind == LEFT_BUTTON_UP {
+        h.owed.write(false)
+        return if armed { .Take } else { .TakeAndStop }
+    }
+    if kind == LEFT_BUTTON_DRAGGED { .Take } else { .Pass }
+}
+
+pub extern service HookSys {
+    priv fn create(place: u32, order: u32, options: u32, events: u64, callback: std.ffi.CFn<fn(u64, u32, u64, u64) -> u64>, context: u64) -> u64 = "CGEventTapCreate"
+    priv fn enable(tap: u64, on: bool) = "CGEventTapEnable"
+    priv fn source(allocator: u64, tap: u64, order: i64) -> u64 = "CFMachPortCreateRunLoopSource"
+    priv fn loop_here() -> u64 = "CFRunLoopGetCurrent"
+    priv fn add_source(run_loop: u64, source: u64, mode: u64) = "CFRunLoopAddSource"
+    priv fn run_loop() = "CFRunLoopRun"
+    priv fn string(allocator: u64, text: std.ffi.CStr, encoding: u32) -> u64 = "CFStringCreateWithCString"
+    priv fn thread(id: std.ffi.MutPtr<u64>, attributes: u64, body: std.ffi.CFn<fn(u64) -> u64>, context: u64) -> i32 = "pthread_create"
+    priv fn set_priority(class: u32, relative: i32) -> i32 = "pthread_set_qos_class_self_np"
+    @c_symbol("middlefinger_hook") priv fn on_event() -> std.ffi.CFn<fn(u64, u32, u64, u64) -> u64>
+    @c_symbol("middlefinger_hook_thread") priv fn thread_body() -> std.ffi.CFn<fn(u64) -> u64>
+}
+
+pub layer ClickHook.System(hook: view Hook): ClickHook needs { HookSys, std.Unsafe } {
+    fn arm(at: f64) {
+        let tap = hook.tap.read()
+        if tap == 0 || hook.failed.read() { return }
+        let already = hook.armed.read() != 0.0
+        hook.armed.write(at)
+        if already { return }
+        hook.owed.write(false)
+        HookSys.enable(tap, true)
+    }
+    fn disarm() {
+        let tap = hook.tap.read()
+        hook.armed.write(0.0)
+        // Otherwise the hook switches itself off after the button-up it is waiting for.
+        if tap != 0 && !hook.owed.read() { HookSys.enable(tap, false) }
+    }
+}
+
+/// Sets the hook up, switched off, on a thread of its own, so that nothing else the app does can
+/// delay its answer. Without Accessibility permission it isn't `ready`, and this can be called again.
+pub fn Hook.open(h: Hook) needs { std.Unsafe, Heap, HookSys } {
+    let none: u64 = 0
+    let _ = HookSys.thread(lasting(none), 0, HookSys.thread_body(), lasting(h).raw())
+}
+
+@c_fn("middlefinger_hook_thread")
+priv fn hook_thread(context: u64) -> u64 {
+    provide { std.Unsafe, HookSys } {
+        let user_interactive: u32 = 0x21
+        let _ = HookSys.set_priority(user_interactive, 0)
+        let place: std.ffi.Ptr<Hook> = std.ffi.Ptr.from_raw(context)
+        let hook = place.read()
+        let events: u64 = (1 << LEFT_BUTTON_DOWN.to_u64()) | (1 << LEFT_BUTTON_UP.to_u64()) | (1 << LEFT_BUTTON_DRAGGED.to_u64())
+        let session: u32 = 1
+        let tap = HookSys.create(session, 0, 0, events, HookSys.on_event(), context)
+        if tap == 0 { return 0 }
+        HookSys.enable(tap, false)
+        let utf8: u32 = 0x08000100
+        HookSys.add_source(HookSys.loop_here(), HookSys.source(0, tap, 0), HookSys.string(0, c"kCFRunLoopDefaultMode", utf8))
+        hook.tap.write(tap)
+        HookSys.run_loop()
+        0
+    }
+}
+
+/// macOS waits for this before it delivers the event. Returning 0 takes the event away.
+@c_fn("middlefinger_hook")
+priv fn on_hook_event(_proxy: u64, kind: u32, event: u64, context: u64) -> u64 {
+    provide { std.Unsafe } {
+        provide { HookSys, MultitouchSys, EventSys, ClickOutput.System } {
+            let place: std.ffi.Ptr<Hook> = std.ffi.Ptr.from_raw(context)
+            let hook = place.read()
+            let answer = hook.answer(kind, uptime())
+            if answer == .PassAndStop || answer == .TakeAndStop { HookSys.enable(hook.tap.read(), false) }
+            if answer == .TakeAndClick { ClickOutput.middle_click() }
+            if answer == .Pass || answer == .PassAndStop { event } else { 0 }
+        }
+    }
+}

@@ -68,6 +68,7 @@ pub extern service AppKit {
 
     @c_symbol("middlefinger_refresh") priv fn on_refresh() -> std.ffi.CFn<fn(Object, Selector, Object) -> ()>
     @c_symbol("middlefinger_pause") priv fn on_pause() -> std.ffi.CFn<fn(Object, Selector, Object) -> ()>
+    @c_symbol("middlefinger_presses") priv fn on_presses() -> std.ffi.CFn<fn(Object, Selector, Object) -> ()>
     @c_symbol("middlefinger_allow") priv fn on_allow() -> std.ffi.CFn<fn(Object, Selector, Object) -> ()>
     @c_symbol("middlefinger_login") priv fn on_login() -> std.ffi.CFn<fn(Object, Selector, Object) -> ()>
     @c_symbol("middlefinger_quit") priv fn on_quit() -> std.ffi.CFn<fn(Object, Selector, Object) -> ()>
@@ -86,6 +87,7 @@ pub struct Menu {
     priv state: Object = NIL
     priv allow: Object = NIL
     priv pause: Object = NIL
+    priv presses: Object = NIL
     priv login: Object = NIL
 }
 
@@ -107,6 +109,7 @@ priv fn make_target(menu: std.ffi.MutPtr<Menu>) -> Object needs { AppKit, std.Un
     let types = c"v@:@"
     let _ = AppKit.add_method(cls, AppKit.selector(c"menuNeedsUpdate:"), AppKit.on_refresh().raw(), types)
     let _ = AppKit.add_method(cls, AppKit.selector(c"pause:"), AppKit.on_pause().raw(), types)
+    let _ = AppKit.add_method(cls, AppKit.selector(c"presses:"), AppKit.on_presses().raw(), types)
     let _ = AppKit.add_method(cls, AppKit.selector(c"allow:"), AppKit.on_allow().raw(), types)
     let _ = AppKit.add_method(cls, AppKit.selector(c"login:"), AppKit.on_login().raw(), types)
     let _ = AppKit.add_method(cls, AppKit.selector(c"quit:"), AppKit.on_quit().raw(), types)
@@ -142,10 +145,11 @@ pub fn run_menu(session: std.ffi.MutPtr<Session>, pad: Trackpad, reading: bool) 
     let allow = line(menu, target, c"Allow Accessibility\u{2026}", c"allow:")
     AppKit.add_item(menu, AppKit.separator(AppKit.item_class()))
     let pause = line(menu, target, c"Pause", c"pause:")
+    let presses = line(menu, target, c"Turn Presses Back On", c"presses:")
     let login = line(menu, target, c"Start at Login", c"login:")
     AppKit.add_item(menu, AppKit.separator(AppKit.item_class()))
     let _ = line(menu, target, c"Quit", c"quit:")
-    place.write(Menu { button, state, allow, pause, login, ..place.read() })
+    place.write(Menu { button, state, allow, pause, presses, login, ..place.read() })
     refresh(place.read())
 
     let center = AppKit.notifications(AppKit.shared_workspace(AppKit.workspace_class()))
@@ -160,11 +164,13 @@ pub fn run_menu(session: std.ffi.MutPtr<Session>, pad: Trackpad, reading: bool) 
 
 /// Makes the icon and the menu show how things stand.
 priv fn refresh(m: Menu) needs { AppKit, std.Unsafe } {
+    let hook = m.session.read().hook
     let paused = m.session.read().rules().paused
     let trusted = AppKit.trusted()
-    let state = if !trusted { c"Needs Accessibility permission" } else if !m.reading { c"No trackpad found" } else if paused { c"Paused" } else { c"Three-finger tap: middle click" }
+    let state = if !trusted { c"Needs Accessibility permission" } else if !m.reading { c"No trackpad found" } else if paused { c"Paused" } else { c"Three fingers: middle click" }
     AppKit.set_title(m.state, text(state))
     AppKit.set_hidden(m.allow, trusted)
+    AppKit.set_hidden(m.presses, !hook.failed())
     AppKit.set_state(m.pause, if paused { 1 } else { 0 })
     AppKit.set_state(m.login, if AppKit.login_status(AppKit.login_service(AppKit.login_class())) == LOGIN_ENABLED { 1 } else { 0 })
     AppKit.set_dimmed(m.button, paused || !trusted || !m.reading)
@@ -178,7 +184,13 @@ priv fn menu_of(target: Object) -> std.ffi.MutPtr<Menu> needs { AppKit, std.Unsa
 
 @c_fn("middlefinger_refresh")
 priv fn refresh_method(target: Object, _name: Selector, _sender: Object) {
-    provide { std.Unsafe, AppKit } { refresh(menu_of(target).read()) }
+    provide { std.Unsafe, AppKit, Heap, HookSys } {
+        let m = menu_of(target).read()
+        // The hook can't be made before the user grants the permission.
+        let hook = m.session.read().hook
+        if !hook.ready() && AppKit.trusted() { hook.open() }
+        refresh(m)
+    }
 }
 
 @c_fn("middlefinger_pause")
@@ -188,6 +200,15 @@ priv fn pause_method(target: Object, _name: Selector, _sender: Object) {
         let session = m.session.read()
         let rules = session.rules()
         session.set_rules(ClickRules { paused: !rules.paused, ..rules })
+        refresh(m)
+    }
+}
+
+@c_fn("middlefinger_presses")
+priv fn presses_method(target: Object, _name: Selector, _sender: Object) {
+    provide { std.Unsafe, AppKit } {
+        let m = menu_of(target).read()
+        m.session.read().hook.forgive()
         refresh(m)
     }
 }

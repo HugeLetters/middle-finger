@@ -1,0 +1,59 @@
+namespace middlefinger
+
+priv const NOW: f64 = 5000.0
+
+priv fn hook(armed: bool) -> Hook needs { std.Unsafe, Heap } {
+    let h = Hook.new()
+    if armed { h.armed.write(NOW) }
+    h
+}
+
+test "a press is taken whole and clicks once" {
+    provide { std.Unsafe, Heap } {
+        let h = hook(true)
+        assert h.answer(LEFT_BUTTON_DOWN, NOW + 8.0) == .TakeAndClick
+        assert h.answer(LEFT_BUTTON_DRAGGED, NOW + 8.0) == .Take
+        assert h.answer(LEFT_BUTTON_UP, NOW + 8.0) == .Take
+    }
+}
+
+test "fingers lifting before the button-up still take it, then the hook stops" {
+    provide { std.Unsafe, Heap } {
+        let h = hook(true)
+        assert h.answer(LEFT_BUTTON_DOWN, NOW + 8.0) == .TakeAndClick
+        h.armed.write(0.0)
+        assert h.answer(LEFT_BUTTON_UP, NOW + 8.0) == .TakeAndStop
+        assert h.answer(LEFT_BUTTON_DOWN, NOW + 8.0) == .PassAndStop
+    }
+}
+
+test "an ordinary click passes and stops a hook left on" {
+    provide { std.Unsafe, Heap } {
+        let h = hook(false)
+        assert h.answer(LEFT_BUTTON_DOWN, NOW + 8.0) == .PassAndStop
+        assert h.answer(LEFT_BUTTON_UP, NOW + 8.0) == .Pass
+    }
+}
+
+test "a drag that began before the hook passes" {
+    provide { std.Unsafe, Heap } {
+        let h = hook(true)
+        assert h.answer(LEFT_BUTTON_DRAGGED, NOW + 8.0) == .Pass
+        assert h.answer(LEFT_BUTTON_UP, NOW + 8.0) == .Pass
+    }
+}
+
+test "a timeout is remembered until the user forgives it" {
+    provide { std.Unsafe, Heap } {
+        let h = hook(true)
+        assert h.answer(TIMED_OUT, NOW + 8.0) == .Pass
+        assert h.failed()
+        h.forgive()
+        assert !h.failed()
+    }
+}
+test "the hook gives up when touch updates stop" {
+    provide { std.Unsafe, Heap } {
+        assert hook(true).answer(LEFT_BUTTON_DOWN, NOW + 500.0) == .PassAndStop
+    }
+}

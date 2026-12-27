@@ -16,6 +16,11 @@ priv layer ClickOutput.Fake(clicks: view std.ffi.MutPtr<Clicks>): ClickOutput ne
     fn real_clicks() -> u32 { clicks.read().real }
 }
 
+priv layer ClickHook.None: ClickHook {
+    fn arm(_at: f64) {}
+    fn disarm() {}
+}
+
 priv fn tap_frame(at: f64) -> Frame {
     let f = Frame { time: at, arrived: at }
     for id in 1..=3 { f.add(Contact { id: id.to_i32(), x: id.to_f64() * 20.0 }) }
@@ -27,7 +32,7 @@ priv fn clicks_after_tap(rules: ClickRules, pressed: bool) -> u64 needs { std.Un
     let clicks = lasting(Clicks {})
     let session = Session.new(Settings {})
     session.set_rules(rules)
-    provide { ClickOutput.Fake(clicks) } {
+    provide { ClickOutput.Fake(clicks), ClickHook.None } {
         session.touched(tap_frame(1000.0))
         if pressed { clicks.write(Clicks { real: 1 }) }
         session.touched(Frame { time: 1050.0, arrived: 1050.0 })
