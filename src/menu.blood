@@ -10,6 +10,10 @@ pub struct Object { priv raw: u64 }
 @repr(transparent)
 pub struct Selector { priv raw: u64 }
 
+@repr(C)
+@derive(Copy)
+priv struct Size { width: f64, height: f64 }
+
 priv const NIL: Object = Object { raw: 0 }
 
 pub extern service AppKit {
@@ -32,6 +36,12 @@ pub extern service AppKit {
     @objc("setImage:") priv fn set_image(button: Object, image: Object)
     @objc("setAppearsDisabled:") priv fn set_dimmed(button: Object, dimmed: bool)
     @objc("imageWithSystemSymbolName:accessibilityDescription:") priv fn symbol(cls: Object, name: Object, label: Object) -> Object
+    @objc("size") priv fn size(image: Object) -> Size
+    @objc("initWithSize:") priv fn init_image(image: Object, move size: Size) -> Object
+    @objc("representations") priv fn drawings(image: Object) -> Object
+    @objc("firstObject") priv fn first(list: Object) -> Object
+    @objc("addRepresentation:") priv fn add_drawing(image: Object, drawing: Object)
+    @objc("setTemplate:") priv fn set_template(image: Object, on: bool)
     @objc("stringWithUTF8String:") priv fn string(cls: Object, text: std.ffi.CStr) -> Object
     @objc("new") priv fn new(cls: Object) -> Object
     @objc("alloc") priv fn alloc(cls: Object) -> Object
@@ -119,6 +129,16 @@ priv fn make_target(menu: std.ffi.MutPtr<Menu>) -> Object needs { AppKit, std.Un
     target
 }
 
+/// The hand, wrapped in a plain image: macOS places a bare symbol 1.5 points too high.
+priv fn icon() -> Object needs { AppKit } {
+    let symbol = AppKit.symbol(AppKit.image_class(), text(c"hand.tap"), text(c"middle-finger"))
+    let image = AppKit.init_image(AppKit.alloc(AppKit.image_class()), AppKit.size(symbol))
+    AppKit.add_drawing(image, AppKit.first(AppKit.drawings(symbol)))
+    // Follows the menu bar's colour.
+    AppKit.set_template(image, true)
+    image
+}
+
 /// Shows the icon and handles its menu until the app quits.
 pub fn run_menu(session: std.ffi.MutPtr<Session>, pad: Trackpad, reading: bool) needs { AppKit, Heap, std.Unsafe } {
     let app = AppKit.shared_application(AppKit.application_class())
@@ -134,7 +154,7 @@ pub fn run_menu(session: std.ffi.MutPtr<Session>, pad: Trackpad, reading: bool) 
     let fits_content: f64 = -1.0
     let item = AppKit.retain(AppKit.status_item(AppKit.system_bar(AppKit.bar_class()), fits_content))
     let button = AppKit.button(item)
-    AppKit.set_image(button, AppKit.symbol(AppKit.image_class(), text(c"hand.tap"), text(c"middle-finger")))
+    AppKit.set_image(button, icon())
     AppKit.set_menu(item, menu)
 
     let state = line(menu, target, c"", c"none:")
