@@ -1,0 +1,48 @@
+/// Replays the touches in `testdata/`.
+namespace middlefinger
+
+priv fn number(text: str) -> f64 fails { std.Malformed, std.Overflow } {
+    std.num.parse_i64(text)?.to_f64()
+}
+
+priv fn parse_frame(line: str) -> Frame fails { std.Malformed, std.Overflow } {
+    let words = line.split(" ")
+    let time = number(words[0])?
+    let f = Frame { time, arrived: time }
+    for i in 1..words.len() {
+        let parts = words[i].split(",")
+        f.add(Contact { id: std.num.parse_i64(parts[0])?.to_i32(), x: number(parts[1])? / 100.0, y: number(parts[2])? / 100.0 })
+    }
+    f
+}
+
+priv fn taps_in(name: str) -> u64 needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.Overflow } {
+    let text = std.sys.Fs.read_text("testdata/$name.txt")?
+    let r = Recogniser {}
+    let taps: u64 = 0
+    let frames: u64 = 0
+    for line in text.lines() {
+        if line.is_empty() { continue }
+        frames += 1
+        if r.step(TapLimits {}, parse_frame(line)?) == .Tap { taps += 1 }
+    }
+    assert frames > 100
+    taps
+}
+
+test "every clean recorded tap is a tap" {
+    provide { std.sys.Host } { assert taps_in("taps")? == 32 }
+}
+
+test "no recorded swipe is a tap" {
+    provide { std.sys.Host } { assert taps_in("swipes")? == 0 }
+}
+
+test "no scroll, pinch, click or resting hand is a tap" {
+    provide { std.sys.Host } { assert taps_in("other")? == 0 }
+}
+
+/// The quickest press looks like a tap by touch alone, so the click counter has to rule it out.
+test "at most one recorded press looks like a tap" {
+    provide { std.sys.Host } { assert taps_in("presses")? <= 1 }
+}

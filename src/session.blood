@@ -1,0 +1,59 @@
+/// Joins the parts: frames in, middle clicks out.
+namespace middlefinger
+
+/// What the parts share. Each block has one writer, so none needs a lock.
+@derive(Copy)
+pub struct Session {
+    /// Written by the thread touches arrive on.
+    priv touch: std.ffi.MutPtr<TouchState>
+    /// Written by the main thread.
+    priv rules: std.ffi.MutPtr<ClickRules>
+    /// Written once, before any touch arrives.
+    priv settings: std.ffi.MutPtr<Settings>
+}
+
+@derive(Copy)
+priv struct TouchState {
+    recogniser: Recogniser = Recogniser {}
+    /// Real clicks counted when the third finger landed.
+    clicks: u32 = 0
+}
+
+/// When a tap may click. Per-app exceptions would go here.
+@derive(Copy)
+pub struct ClickRules {
+    pub paused: bool = false
+}
+
+pub fn ClickRules.allow(r: ClickRules) -> bool { !r.paused }
+
+pub extern service Heap {
+    priv fn calloc(count: u64, size: u64) -> u64 = "calloc"
+}
+
+/// Memory that lives as long as the process, holding `value`.
+pub fn lasting<T: std.Copy>(move value: T) -> std.ffi.MutPtr<T> needs { std.Unsafe, Heap } {
+    let p: std.ffi.MutPtr<T> = std.ffi.MutPtr.from_raw(Heap.calloc(1, std.mem.size_of<T>()))
+    p.write(move value)
+    p
+}
+
+pub fn Session.new(settings: Settings) -> Session needs { std.Unsafe, Heap } {
+    Session { touch: lasting(TouchState {}), rules: lasting(ClickRules {}), settings: lasting(settings) }
+}
+
+pub fn Session.rules(s: Session) -> ClickRules needs { std.Unsafe } { s.rules.read() }
+
+pub fn Session.set_rules(s: Session, rules: ClickRules) needs { std.Unsafe } { s.rules.write(rules) }
+
+/// Every touch source calls this with each frame, always from one thread.
+pub fn Session.touched(s: Session, frame: Frame) needs { std.Unsafe, ClickOutput } {
+    let state = s.touch.read()
+    let gesture = state.recogniser.step(s.settings.read().tap, frame)
+    if gesture == .Began { state.clicks = ClickOutput.real_clicks() }
+    s.touch.write(state)
+    // A press looks like a quick tap, but macOS has already clicked for it.
+    if gesture == .Tap && s.rules().allow() && ClickOutput.real_clicks() == state.clicks {
+        ClickOutput.middle_click()
+    }
+}

@@ -1,0 +1,60 @@
+Package {
+    name: "middlefinger"
+    toolchain: "0.0.24"
+    version: "0.1.0"
+    entry: "middlefinger.main"
+    ffi: Ffi {
+        symbols: [
+            "@indirect",
+            "AXIsProcessTrusted",
+            "CFRelease",
+            "CGEvent*",
+            "CGRequestPostEventAccess",
+            "NS*",
+            "SMAppService",
+            "_exit",
+            "addItem:",
+            "addObserver:selector:name:object:",
+            "button",
+            "calloc",
+            "class_addMethod",
+            "class_createInstance",
+            "clock_gettime_nsec_np",
+            "dlopen",
+            "dlsym",
+            "imageWithSystemSymbolName:accessibilityDescription:",
+            "initWithTitle:action:keyEquivalent:",
+            "mainAppService",
+            "middlefinger_*",
+            "new",
+            "notificationCenter",
+            "alloc",
+            "objc_*",
+            "object_*",
+            "registerAndReturnError:",
+            "run",
+            "sel_registerName",
+            "separatorItem",
+            "setAction:",
+            "setActivationPolicy:",
+            "setAppearsDisabled:",
+            "setAutoenablesItems:",
+            "setDelegate:",
+            "setEnabled:",
+            "setHidden:",
+            "setImage:",
+            "setMenu:",
+            "setState:",
+            "setTarget:",
+            "setTitle:",
+            "sharedApplication",
+            "sharedWorkspace",
+            "status",
+            "statusItemWithLength:",
+            "stringWithUTF8String:",
+            "systemStatusBar",
+            "unregisterAndReturnError:",
+        ]
+        macos: Link { frameworks: ["AppKit", "ApplicationServices", "ServiceManagement"] }
+    }
+}

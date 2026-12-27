@@ -1,0 +1,80 @@
+namespace middlefinger
+
+/// `at` ms, then the fingers as (id, x, y).
+priv fn frame(at: f64, fingers: [Contact]) -> Frame {
+    let f = Frame { time: at, arrived: at }
+    for c in fingers { f.add(c) }
+    f
+}
+
+/// Three fingers, all moved right by `by` mm.
+priv fn three(at: f64, by: f64) -> Frame {
+    frame(at, [Contact { id: 1, x: by }, Contact { id: 2, x: 20.0 + by }, Contact { id: 3, x: 40.0 + by }])
+}
+
+priv fn taps(frames: [Frame]) -> u64 {
+    let r = Recogniser {}
+    let n: u64 = 0
+    for f in frames {
+        if r.step(TapLimits {}, f) == .Tap { n += 1 }
+    }
+    n
+}
+
+test "three fingers down and up is a tap" {
+    assert taps([three(1000.0, 0.0), three(1050.0, 0.5), frame(1060.0, [])]) == 1
+}
+
+test "the third finger landing is reported once" {
+    let r = Recogniser {}
+    let l = TapLimits {}
+    assert r.step(l, frame(1000.0, [Contact { id: 1 }])) == .None
+    assert r.step(l, three(1010.0, 0.0)) == .Began
+    assert r.step(l, three(1020.0, 0.0)) == .None
+}
+
+test "a tap can follow a doubtful touch" {
+    assert taps([
+        three(1000.0, 0.0), three(1050.0, 9.0), frame(1060.0, []),
+        three(2000.0, 0.0), frame(2060.0, []),
+    ]) == 1
+}
+
+test "a swipe that comes back to its start is no tap" {
+    assert taps([three(1000.0, 0.0), three(1030.0, 9.0), three(1060.0, 0.0), frame(1070.0, [])]) == 0
+}
+
+test "a long touch is no tap" {
+    assert taps([three(1000.0, 0.0), three(1140.0, 0.0), frame(1160.0, [])]) == 0
+}
+
+test "two fingers are no tap" {
+    assert taps([frame(1000.0, [Contact { id: 1 }, Contact { id: 2 }]), frame(1050.0, [])]) == 0
+}
+
+test "a fourth finger is no tap" {
+    let four = three(1020.0, 0.0)
+    four.add(Contact { id: 4, x: 60.0 })
+    assert taps([three(1000.0, 0.0), four, three(1040.0, 0.0), frame(1050.0, [])]) == 0
+}
+
+test "a finger that lifts and lands again is no tap" {
+    let two = [Contact { id: 1 }, Contact { id: 2, x: 20.0 }]
+    let again = [Contact { id: 1 }, Contact { id: 2, x: 20.0 }, Contact { id: 9, x: 40.0 }]
+    assert taps([three(1000.0, 0.0), frame(1020.0, two), frame(1040.0, again), frame(1050.0, [])]) == 0
+}
+
+test "fingers landing far apart in time are no tap" {
+    assert taps([frame(1000.0, [Contact { id: 1 }]), three(1070.0, 0.0), frame(1100.0, [])]) == 0
+}
+
+test "fingers lifting far apart in time are no tap" {
+    assert taps([three(1000.0, 0.0), frame(1030.0, [Contact { id: 1 }]), frame(1100.0, [])]) == 0
+}
+
+test "late touch data is no tap" {
+    // The end came late.
+    assert taps([three(1000.0, 0.0), Frame { time: 1060.0, arrived: 1160.0 }]) == 0
+    // Everything came late, all at once.
+    assert taps([Frame { arrived: 1500.0, ..three(1000.0, 0.0) }, Frame { time: 1060.0, arrived: 1501.0 }]) == 0
+}

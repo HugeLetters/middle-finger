@@ -1,0 +1,32 @@
+/// Everything adjustable, in one value.
+namespace middlefinger
+
+/// What still counts as a tap. Measured on recorded taps and swipes: see `testdata/README.md`.
+@derive(Copy)
+pub struct TapLimits {
+    /// First finger down to last finger up, in ms.
+    pub longest: f64 = 150.0
+    /// Between the first and the third finger landing, and between the first and the last lifting, in ms.
+    pub uneven: f64 = 60.0
+    /// How far the three fingers move on average, in mm.
+    pub moved: f64 = 2.0
+    /// How far any one finger moves, in mm.
+    pub finger_moved: f64 = 3.0
+    /// How much the touch may stretch or shrink on its way to us, in ms. Past it we are running
+    /// late, and the pointer may have moved on.
+    pub lag: f64 = 40.0
+}
+
+@derive(Copy)
+pub struct Settings {
+    pub tap: TapLimits = TapLimits {}
+}
+
+/// Where settings come from. Saved settings would be another layer.
+pub service SettingsStore {
+    fn load() -> Settings
+}
+
+pub layer SettingsStore.Defaults: SettingsStore {
+    fn load() -> Settings { Settings {} }
+}

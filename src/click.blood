@@ -1,0 +1,56 @@
+/// Posts clicks. Uses no event tap, so it can't hold up anyone else's.
+namespace middlefinger
+
+pub service ClickOutput {
+    fn middle_click()
+    /// How many times the trackpad or a mouse has clicked. Posted clicks don't count.
+    fn real_clicks() -> u32
+}
+
+@repr(C)
+@derive(Copy)
+priv struct Point { x: f64, y: f64 }
+
+@derive(Copy)
+@repr(transparent)
+priv struct Event { priv raw: u64 }
+
+pub extern service EventSys {
+    priv fn event(source: u64) -> Option<Event> = "CGEventCreate"
+    priv fn location(e: Event) -> Point = "CGEventGetLocation"
+    priv fn mouse_event(source: u64, kind: u32, move at: Point, button: u32) -> Option<Event> = "CGEventCreateMouseEvent"
+    priv fn set_field(e: Event, field: u32, value: i64) = "CGEventSetIntegerValueField"
+    priv fn post(tap: u32, e: Event) = "CGEventPost"
+    priv fn release(e: Event) = "CFRelease"
+    priv fn counter(state: i32, kind: u32) -> u32 = "CGEventSourceCounterForEventType"
+}
+
+priv const HARDWARE: i32 = 1
+priv const LEFT_DOWN: u32 = 1
+priv const RIGHT_DOWN: u32 = 3
+priv const OTHER_DOWN: u32 = 25
+priv const OTHER_UP: u32 = 26
+priv const MIDDLE: u32 = 2
+priv const CLICK_COUNT: u32 = 1
+priv const TO_SESSION: u32 = 1
+
+pub layer ClickOutput.System: ClickOutput needs { EventSys } {
+    fn middle_click() {
+        let .Some(here) = EventSys.event(0) else { return }
+        let at = EventSys.location(here)
+        EventSys.release(here)
+        // Both exist before either is posted, so the button can't stay down.
+        let .Some(down) = EventSys.mouse_event(0, OTHER_DOWN, at, MIDDLE) else { return }
+        let .Some(up) = EventSys.mouse_event(0, OTHER_UP, at, MIDDLE) else {
+            EventSys.release(down)
+            return
+        }
+        EventSys.set_field(down, CLICK_COUNT, 1)
+        EventSys.set_field(up, CLICK_COUNT, 1)
+        EventSys.post(TO_SESSION, down)
+        EventSys.post(TO_SESSION, up)
+        EventSys.release(down)
+        EventSys.release(up)
+    }
+    fn real_clicks() -> u32 { EventSys.counter(HARDWARE, LEFT_DOWN).wrapping_add(EventSys.counter(HARDWARE, RIGHT_DOWN)) }
+}

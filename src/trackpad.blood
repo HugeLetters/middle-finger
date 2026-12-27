@@ -1,0 +1,102 @@
+/// The built-in trackpad, read through Apple's private MultitouchSupport framework.
+namespace middlefinger
+
+/// A device that reports touches to `Session.touched`.
+pub service TouchSource {
+    /// Starts reporting, or starts again. False when there is no such device.
+    fn start(session: std.ffi.MutPtr<Session>) -> bool
+    fn stop()
+}
+
+/// The framework's own record of one finger.
+@repr(C)
+@derive(Copy)
+priv struct MtTouch {
+    frame: i32
+    time: f64
+    id: i32
+    state: i32
+    finger: i32
+    hand: i32
+    position: [f32; 4]
+    size: f32
+    pressure: i32
+    ellipse: [f32; 3]
+    mm_x: f32
+    mm_y: f32
+    mm_velocity: [f32; 2]
+    unknown: [i32; 2]
+    density: f32
+}
+
+/// The `MtTouch.state` values of a finger on the surface.
+priv const LANDING: i32 = 3
+priv const TOUCHING: i32 = 4
+
+priv const UPTIME: i32 = 8
+
+pub extern service MultitouchSys {
+    priv fn dlopen(path: std.ffi.CStr, flags: i32) -> u64 = "dlopen"
+    priv fn dlsym(handle: u64, name: std.ffi.CStr) -> u64 = "dlsym"
+    priv fn clock(id: i32) -> u64 = "clock_gettime_nsec_np"
+    @c_symbol("middlefinger_frame")
+    priv fn frame_callback() -> std.ffi.CFn<fn(u64, u64, i32, f64, i32, u64) -> ()>
+    @indirect priv fn create(f: u64) -> u64
+    @indirect priv fn register(f: u64, device: u64, callback: u64, context: u64)
+    @indirect priv fn start(f: u64, device: u64, mode: i32) -> i32
+    @indirect priv fn stop(f: u64, device: u64) -> i32
+}
+
+/// The framework's functions and the device, looked up once. A missing one is 0.
+@derive(Copy)
+pub struct Trackpad {
+    priv device: u64
+    priv register: u64
+    priv start: u64
+    priv stop: u64
+}
+
+pub fn Trackpad.open() -> Trackpad needs { MultitouchSys } {
+    let none = Trackpad { device: 0, register: 0, start: 0, stop: 0 }
+    let lib = MultitouchSys.dlopen(c"/System/Library/PrivateFrameworks/MultitouchSupport.framework/MultitouchSupport", 1)
+    if lib == 0 { return none }
+    let create = MultitouchSys.dlsym(lib, c"MTDeviceCreateDefault")
+    let register = MultitouchSys.dlsym(lib, c"MTRegisterContactFrameCallbackWithRefcon")
+    let start = MultitouchSys.dlsym(lib, c"MTDeviceStart")
+    let stop = MultitouchSys.dlsym(lib, c"MTDeviceStop")
+    if create == 0 || register == 0 || start == 0 || stop == 0 { return none }
+    Trackpad { device: MultitouchSys.create(create), register, start, stop }
+}
+
+pub layer TouchSource.Trackpad(pad: view Trackpad): TouchSource needs { MultitouchSys } {
+    fn start(session: std.ffi.MutPtr<Session>) -> bool {
+        if pad.device == 0 { return false }
+        // Registering the same callback twice changes nothing.
+        MultitouchSys.register(pad.register, pad.device, MultitouchSys.frame_callback().raw(), session.raw())
+        MultitouchSys.start(pad.start, pad.device, 0) == 0
+    }
+    fn stop() {
+        if pad.device != 0 { let _ = MultitouchSys.stop(pad.stop, pad.device) }
+    }
+}
+
+/// Runs on the framework's own thread, about 125 times a second while a finger is down.
+@c_fn("middlefinger_frame")
+priv fn on_frame(_device: u64, touches: u64, count: i32, time: f64, _frame: i32, session: u64) {
+    provide { std.Unsafe } {
+        provide { MultitouchSys, EventSys, ClickOutput.System } {
+            let frame = Frame { time: time * 1000.0, arrived: MultitouchSys.clock(UPTIME).to_f64() / 1000000.0 }
+            if touches != 0 && count > 0 {
+                let list: std.ffi.Ptr<MtTouch> = std.ffi.Ptr.from_raw(touches)
+                for i in 0..count.to_u64() {
+                    let t = list.read_at(i)
+                    if t.state == LANDING || t.state == TOUCHING {
+                        frame.add(Contact { id: t.id, x: t.mm_x.to_f64(), y: t.mm_y.to_f64() })
+                    }
+                }
+            }
+            let s: std.ffi.MutPtr<Session> = std.ffi.MutPtr.from_raw(session)
+            s.read().touched(frame)
+        }
+    }
+}

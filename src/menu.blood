@@ -1,0 +1,240 @@
+/// The menu bar icon and its menu.
+namespace middlefinger
+
+/// An Objective-C object, or `nil`. The ones kept here live as long as the app.
+@derive(Copy)
+@repr(transparent)
+pub struct Object { priv raw: u64 }
+
+@derive(Copy)
+@repr(transparent)
+pub struct Selector { priv raw: u64 }
+
+priv const NIL: Object = Object { raw: 0 }
+
+pub extern service AppKit {
+    @objc_class("NSApplication") priv fn application_class() -> Object
+    @objc_class("NSImage") priv fn image_class() -> Object
+    @objc_class("NSMenu") priv fn menu_class() -> Object
+    @objc_class("NSMenuItem") priv fn item_class() -> Object
+    @objc_class("NSObject") priv fn object_class() -> Object
+    @objc_class("NSStatusBar") priv fn bar_class() -> Object
+    @objc_class("NSString") priv fn string_class() -> Object
+    @objc_class("NSWorkspace") priv fn workspace_class() -> Object
+    @objc_class("SMAppService") priv fn login_class() -> Object
+
+    @objc("sharedApplication") priv fn shared_application(cls: Object) -> Object
+    @objc("setActivationPolicy:") priv fn set_policy(app: Object, policy: i64) -> bool
+    @objc("run") priv fn run(app: Object)
+    @objc("systemStatusBar") priv fn system_bar(cls: Object) -> Object
+    @objc("statusItemWithLength:") priv fn status_item(bar: Object, length: f64) -> Object
+    @objc("button") priv fn button(item: Object) -> Object
+    @objc("setImage:") priv fn set_image(button: Object, image: Object)
+    @objc("setAppearsDisabled:") priv fn set_dimmed(button: Object, dimmed: bool)
+    @objc("imageWithSystemSymbolName:accessibilityDescription:") priv fn symbol(cls: Object, name: Object, label: Object) -> Object
+    @objc("stringWithUTF8String:") priv fn string(cls: Object, text: std.ffi.CStr) -> Object
+    @objc("new") priv fn new(cls: Object) -> Object
+    @objc("alloc") priv fn alloc(cls: Object) -> Object
+    @objc("initWithTitle:action:keyEquivalent:") priv fn init_item(item: Object, title: Object, action: Selector, key: Object) -> Object
+    @objc("separatorItem") priv fn separator(cls: Object) -> Object
+    @objc("addItem:") priv fn add_item(menu: Object, item: Object)
+    @objc("setAutoenablesItems:") priv fn set_auto_enable(menu: Object, on: bool)
+    @objc("setDelegate:") priv fn set_delegate(menu: Object, delegate: Object)
+    @objc("setMenu:") priv fn set_menu(item: Object, menu: Object)
+    @objc("setTarget:") priv fn set_target(item: Object, target: Object)
+    @objc("setTitle:") priv fn set_title(item: Object, title: Object)
+    @objc("setEnabled:") priv fn set_enabled(item: Object, on: bool)
+    @objc("setHidden:") priv fn set_hidden(item: Object, on: bool)
+    @objc("setState:") priv fn set_state(item: Object, state: i64)
+    @objc("sharedWorkspace") priv fn shared_workspace(cls: Object) -> Object
+    @objc("notificationCenter") priv fn notifications(workspace: Object) -> Object
+    @objc("addObserver:selector:name:object:") priv fn observe(center: Object, observer: Object, action: Selector, name: Object, from: Option<Object>)
+    @objc("mainAppService") priv fn login_service(cls: Object) -> Object
+    @objc("status") priv fn login_status(service: Object) -> i64
+    @objc("registerAndReturnError:") priv fn login_on(service: Object, error: u64) -> bool
+    @objc("unregisterAndReturnError:") priv fn login_off(service: Object, error: u64) -> bool
+
+    priv fn retain(object: Object) -> Object = "objc_retain"
+    priv fn selector(name: std.ffi.CStr) -> Selector = "sel_registerName"
+    priv fn new_class(parent: Object, name: std.ffi.CStr, extra: u64) -> Object = "objc_allocateClassPair"
+    priv fn add_method(cls: Object, name: Selector, method: u64, types: std.ffi.CStr) -> bool = "class_addMethod"
+    priv fn register_class(cls: Object) = "objc_registerClassPair"
+    priv fn slot(object: Object) -> u64 = "object_getIndexedIvars"
+    priv fn new_with_slot(cls: Object, extra: u64) -> Object = "class_createInstance"
+
+    priv fn trusted() -> bool = "AXIsProcessTrusted"
+    priv fn ask_for_trust() -> bool = "CGRequestPostEventAccess"
+    priv fn exit(status: i32) = "_exit"
+
+    @c_symbol("middlefinger_refresh") priv fn on_refresh() -> std.ffi.CFn<fn(Object, Selector, Object) -> ()>
+    @c_symbol("middlefinger_pause") priv fn on_pause() -> std.ffi.CFn<fn(Object, Selector, Object) -> ()>
+    @c_symbol("middlefinger_allow") priv fn on_allow() -> std.ffi.CFn<fn(Object, Selector, Object) -> ()>
+    @c_symbol("middlefinger_login") priv fn on_login() -> std.ffi.CFn<fn(Object, Selector, Object) -> ()>
+    @c_symbol("middlefinger_quit") priv fn on_quit() -> std.ffi.CFn<fn(Object, Selector, Object) -> ()>
+    @c_symbol("middlefinger_wake") priv fn on_wake() -> std.ffi.CFn<fn(Object, Selector, Object) -> ()>
+    @c_symbol("middlefinger_leave") priv fn on_leave() -> std.ffi.CFn<fn(Object, Selector, Object) -> ()>
+}
+
+/// Everything the menu's actions need. Used on the main thread only.
+@derive(Copy)
+pub struct Menu {
+    priv session: std.ffi.MutPtr<Session>
+    priv pad: Trackpad
+    /// Whether the trackpad is reporting touches.
+    priv reading: bool
+    priv button: Object = NIL
+    priv state: Object = NIL
+    priv allow: Object = NIL
+    priv pause: Object = NIL
+    priv login: Object = NIL
+}
+
+priv const LOGIN_ENABLED: i64 = 1
+
+priv fn text(s: std.ffi.CStr) -> Object needs { AppKit } { AppKit.string(AppKit.string_class(), s) }
+
+/// A menu line that calls `action` on `target`.
+priv fn line(menu: Object, target: Object, title: std.ffi.CStr, action: std.ffi.CStr) -> Object needs { AppKit } {
+    let item = AppKit.init_item(AppKit.alloc(AppKit.item_class()), text(title), AppKit.selector(action), text(c""))
+    AppKit.set_target(item, target)
+    AppKit.add_item(menu, item)
+    item
+}
+
+/// The object the menu and the system call, with room for a pointer to `Menu`.
+priv fn make_target(menu: std.ffi.MutPtr<Menu>) -> Object needs { AppKit, std.Unsafe } {
+    let cls = AppKit.new_class(AppKit.object_class(), c"MiddleFingerTarget", 0)
+    let types = c"v@:@"
+    let _ = AppKit.add_method(cls, AppKit.selector(c"menuNeedsUpdate:"), AppKit.on_refresh().raw(), types)
+    let _ = AppKit.add_method(cls, AppKit.selector(c"pause:"), AppKit.on_pause().raw(), types)
+    let _ = AppKit.add_method(cls, AppKit.selector(c"allow:"), AppKit.on_allow().raw(), types)
+    let _ = AppKit.add_method(cls, AppKit.selector(c"login:"), AppKit.on_login().raw(), types)
+    let _ = AppKit.add_method(cls, AppKit.selector(c"quit:"), AppKit.on_quit().raw(), types)
+    let _ = AppKit.add_method(cls, AppKit.selector(c"wake:"), AppKit.on_wake().raw(), types)
+    let _ = AppKit.add_method(cls, AppKit.selector(c"leave:"), AppKit.on_leave().raw(), types)
+    AppKit.register_class(cls)
+    let target = AppKit.new_with_slot(cls, 8)
+    let slot: std.ffi.MutPtr<u64> = std.ffi.MutPtr.from_raw(AppKit.slot(target))
+    slot.write(menu.raw())
+    target
+}
+
+/// Shows the icon and handles its menu until the app quits.
+pub fn run_menu(session: std.ffi.MutPtr<Session>, pad: Trackpad, reading: bool) needs { AppKit, Heap, std.Unsafe } {
+    let app = AppKit.shared_application(AppKit.application_class())
+    let accessory: i64 = 1
+    let _ = AppKit.set_policy(app, accessory)
+
+    let place = lasting(Menu { session, pad, reading })
+    let target = make_target(place)
+    let menu = AppKit.new(AppKit.menu_class())
+    AppKit.set_auto_enable(menu, false)
+    AppKit.set_delegate(menu, target)
+
+    let fits_content: f64 = -1.0
+    let item = AppKit.retain(AppKit.status_item(AppKit.system_bar(AppKit.bar_class()), fits_content))
+    let button = AppKit.button(item)
+    AppKit.set_image(button, AppKit.symbol(AppKit.image_class(), text(c"hand.tap"), text(c"middle-finger")))
+    AppKit.set_menu(item, menu)
+
+    let state = line(menu, target, c"", c"none:")
+    AppKit.set_enabled(state, false)
+    let allow = line(menu, target, c"Allow Accessibility\u{2026}", c"allow:")
+    AppKit.add_item(menu, AppKit.separator(AppKit.item_class()))
+    let pause = line(menu, target, c"Pause", c"pause:")
+    let login = line(menu, target, c"Start at Login", c"login:")
+    AppKit.add_item(menu, AppKit.separator(AppKit.item_class()))
+    let _ = line(menu, target, c"Quit", c"quit:")
+    place.write(Menu { button, state, allow, pause, login, ..place.read() })
+    refresh(place.read())
+
+    let center = AppKit.notifications(AppKit.shared_workspace(AppKit.workspace_class()))
+    let wake = AppKit.selector(c"wake:")
+    AppKit.observe(center, target, wake, text(c"NSWorkspaceDidWakeNotification"), .None)
+    AppKit.observe(center, target, wake, text(c"NSWorkspaceSessionDidBecomeActiveNotification"), .None)
+    AppKit.observe(center, target, AppKit.selector(c"leave:"), text(c"NSWorkspaceSessionDidResignActiveNotification"), .None)
+
+    if !AppKit.trusted() { let _ = AppKit.ask_for_trust() }
+    AppKit.run(app)
+}
+
+/// Makes the icon and the menu show how things stand.
+priv fn refresh(m: Menu) needs { AppKit, std.Unsafe } {
+    let paused = m.session.read().rules().paused
+    let trusted = AppKit.trusted()
+    let state = if !trusted { c"Needs Accessibility permission" } else if !m.reading { c"No trackpad found" } else if paused { c"Paused" } else { c"Three-finger tap: middle click" }
+    AppKit.set_title(m.state, text(state))
+    AppKit.set_hidden(m.allow, trusted)
+    AppKit.set_state(m.pause, if paused { 1 } else { 0 })
+    AppKit.set_state(m.login, if AppKit.login_status(AppKit.login_service(AppKit.login_class())) == LOGIN_ENABLED { 1 } else { 0 })
+    AppKit.set_dimmed(m.button, paused || !trusted || !m.reading)
+}
+
+/// The `Menu` behind the object a method was called on.
+priv fn menu_of(target: Object) -> std.ffi.MutPtr<Menu> needs { AppKit, std.Unsafe } {
+    let slot: std.ffi.Ptr<u64> = std.ffi.Ptr.from_raw(AppKit.slot(target))
+    std.ffi.MutPtr.from_raw(slot.read())
+}
+
+@c_fn("middlefinger_refresh")
+priv fn refresh_method(target: Object, _name: Selector, _sender: Object) {
+    provide { std.Unsafe, AppKit } { refresh(menu_of(target).read()) }
+}
+
+@c_fn("middlefinger_pause")
+priv fn pause_method(target: Object, _name: Selector, _sender: Object) {
+    provide { std.Unsafe, AppKit } {
+        let m = menu_of(target).read()
+        let session = m.session.read()
+        let rules = session.rules()
+        session.set_rules(ClickRules { paused: !rules.paused, ..rules })
+        refresh(m)
+    }
+}
+
+@c_fn("middlefinger_allow")
+priv fn allow_method(_target: Object, _name: Selector, _sender: Object) {
+    provide { AppKit } { let _ = AppKit.ask_for_trust() }
+}
+
+@c_fn("middlefinger_login")
+priv fn login_method(target: Object, _name: Selector, _sender: Object) {
+    provide { std.Unsafe, AppKit } {
+        let service = AppKit.login_service(AppKit.login_class())
+        let _ = if AppKit.login_status(service) == LOGIN_ENABLED { AppKit.login_off(service, 0) } else { AppKit.login_on(service, 0) }
+        refresh(menu_of(target).read())
+    }
+}
+
+@c_fn("middlefinger_quit")
+priv fn quit_method(_target: Object, _name: Selector, _sender: Object) {
+    provide { AppKit } { AppKit.exit(0) }
+}
+
+/// After sleep, or when this user comes back: the trackpad may have stopped reporting.
+@c_fn("middlefinger_wake")
+priv fn wake_method(target: Object, _name: Selector, _sender: Object) {
+    provide { std.Unsafe } {
+        provide { AppKit, MultitouchSys } {
+            let place = menu_of(target)
+            let m = place.read()
+            provide { TouchSource.Trackpad(m.pad) } {
+                TouchSource.stop()
+                m.reading = TouchSource.start(m.session)
+            }
+            place.write(m)
+            refresh(m)
+        }
+    }
+}
+
+/// Another user takes the screen.
+@c_fn("middlefinger_leave")
+priv fn leave_method(target: Object, _name: Selector, _sender: Object) {
+    provide { std.Unsafe } {
+        provide { AppKit, MultitouchSys } {
+            let m = menu_of(target).read()
+            provide { TouchSource.Trackpad(m.pad) } { TouchSource.stop() }
+        }
+    }
+}

@@ -1,0 +1,30 @@
+/// What a touch source reports, whatever the device.
+namespace middlefinger
+
+/// Most contacts one frame carries. A source drops the rest; four already make a touch doubtful.
+pub const MAX_CONTACTS: u64 = 8
+
+/// One finger on the surface, in millimetres. `id` stays the same until the finger lifts.
+@derive(Copy)
+pub struct Contact {
+    pub id: i32 = 0
+    pub x: f64 = 0.0
+    pub y: f64 = 0.0
+}
+
+/// Every finger on the surface at one moment, in milliseconds. An empty frame ends the touch.
+@derive(Copy)
+pub struct Frame {
+    pub time: f64
+    /// When it reached us, on our own clock. The device's clock may start elsewhere and drift.
+    pub arrived: f64
+    pub count: u64 = 0
+    pub contacts: [Contact; 8] = [Contact {}; 8]
+}
+
+/// Adds a contact, ignoring any past `MAX_CONTACTS`.
+pub fn Frame.add(mut f: Frame, contact: Contact) {
+    if f.count >= MAX_CONTACTS { return }
+    f.contacts[f.count] = contact
+    f.count += 1
+}

@@ -1,0 +1,96 @@
+/// Tells a tap from everything else. Knows nothing of macOS, devices or storage.
+namespace middlefinger
+
+priv const FINGERS: u64 = 3
+
+@derive(Copy, Eq, Show)
+pub enum Gesture {
+    /// Nothing to act on.
+    None
+    /// The third finger landed.
+    Began
+    /// The fingers lifted, and the touch was a tap.
+    Tap
+}
+
+/// Follows one touch from its first finger down to its last finger up.
+@derive(Copy)
+pub struct Recogniser {
+    priv touching: bool = false
+    priv doubtful: bool = false
+    priv started: f64 = 0.0
+    /// When the first frame reached us.
+    priv arrived: f64 = 0.0
+    /// When a finger first lifted; 0 before that.
+    priv lifting: f64 = 0.0
+    /// Where each finger landed, and how many have.
+    priv landed: u64 = 0
+    priv origins: [Contact; 3] = [Contact {}; 3]
+}
+
+/// Takes the next frame. A touch that breaks any limit stays doubtful until every finger lifts.
+pub fn Recogniser.step(mut r: Recogniser, limits: TapLimits, frame: Frame) -> Gesture {
+    if frame.count == 0 { return r.lift(limits, frame) }
+    if !r.touching { r = Recogniser { touching: true, started: frame.time, arrived: frame.arrived } }
+    if r.doubtful { return .None }
+
+    let before = r.landed
+    r.follow(limits, frame)
+    if r.late(limits, frame) || frame.time - r.started > limits.longest { r.doubtful = true }
+    if frame.count < r.landed && r.lifting == 0.0 { r.lifting = frame.time }
+    if before == FINGERS || r.landed < FINGERS || r.doubtful { return .None }
+    if frame.time - r.started > limits.uneven {
+        r.doubtful = true
+        return .None
+    }
+    .Began
+}
+
+/// Whether the frames aren't reaching us as they happen.
+priv fn Recogniser.late(r: Recogniser, limits: TapLimits, frame: Frame) -> bool {
+    let lag = (frame.arrived - r.arrived) - (frame.time - r.started)
+    lag > limits.lag || lag < -limits.lag
+}
+
+priv fn Recogniser.lift(mut r: Recogniser, limits: TapLimits, frame: Frame) -> Gesture {
+    let first_lift = if r.lifting == 0.0 { frame.time } else { r.lifting }
+    let tap = r.touching && !r.doubtful && r.landed == FINGERS
+        && !r.late(limits, frame)
+        && frame.time - r.started <= limits.longest
+        && frame.time - first_lift <= limits.uneven
+    r = Recogniser {}
+    if tap { .Tap } else { .None }
+}
+
+/// Records fingers that landed and measures how far the others moved.
+priv fn Recogniser.follow(mut r: Recogniser, limits: TapLimits, frame: Frame) {
+    let dx: f64 = 0.0
+    let dy: f64 = 0.0
+    for i in 0..frame.count {
+        let contact = frame.contacts[i]
+        let .Some(origin) = r.origin(contact.id) else {
+            // A fourth finger, or one that lifted and landed again.
+            if r.landed == FINGERS || r.lifting != 0.0 {
+                r.doubtful = true
+                return
+            }
+            r.origins[r.landed] = contact
+            r.landed += 1
+            continue
+        }
+        let x = contact.x - origin.x
+        let y = contact.y - origin.y
+        if x * x + y * y > limits.finger_moved * limits.finger_moved { r.doubtful = true }
+        dx += x
+        dy += y
+    }
+    let n = frame.count.to_f64()
+    if dx * dx + dy * dy > limits.moved * limits.moved * n * n { r.doubtful = true }
+}
+
+priv fn Recogniser.origin(r: Recogniser, id: i32) -> Option<Contact> {
+    for i in 0..r.landed {
+        if r.origins[i].id == id { return .Some(r.origins[i]) }
+    }
+    .None
+}

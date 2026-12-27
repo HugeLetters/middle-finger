@@ -1,0 +1,15 @@
+/// middle-finger: a three-finger tap on the trackpad is a middle click.
+namespace middlefinger
+
+pub fn main() {
+    provide { std.Unsafe } {
+        provide { Heap, MultitouchSys, EventSys, ClickOutput.System, AppKit, SettingsStore.Defaults } {
+            // The first call connects to the window server and is slow. Get it over with.
+            let _ = ClickOutput.real_clicks()
+            let session = lasting(Session.new(SettingsStore.load()))
+            let pad = Trackpad.open()
+            let reading = provide { TouchSource.Trackpad(pad) } { TouchSource.start(session) }
+            run_menu(session, pad, reading)
+        }
+    }
+}
