@@ -14,7 +14,7 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Install Blood
         run: |
           version=$(sed -n 's/^ *toolchain: "\(.*\)".*/\1/p' package.blood)
@@ -23,9 +23,27 @@ jobs:
           echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
       - run: blood check
       - run: blood test
+      # Pull requests from forks get no secrets, so those builds are signed ad hoc.
+      - name: Load the signing certificate
+        if: github.event_name == 'push'
+        env:
+          SIGNING_P12: ${{ secrets.SIGNING_P12 }}
+          SIGNING_PASSWORD: ${{ secrets.SIGNING_PASSWORD }}
+        run: |
+          keychain="$RUNNER_TEMP/signing.keychain-db"
+          password=$(openssl rand -hex 16)
+          printf '%s' "$SIGNING_P12" | base64 --decode > "$RUNNER_TEMP/signing.p12"
+          security create-keychain -p "$password" "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          security import "$RUNNER_TEMP/signing.p12" -k "$keychain" -P "$SIGNING_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$keychain" > /dev/null
+          security list-keychains -d user -s "$keychain" login.keychain-db
+          rm "$RUNNER_TEMP/signing.p12"
+          echo "SIGN_AS=middle-finger Release" >> "$GITHUB_ENV"
       - run: ./build.sh
+      - run: codesign --verify --strict build/middle-finger.app && codesign -dvv build/middle-finger.app
       - run: ditto -c -k --keepParent build/middle-finger.app middle-finger.zip
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: middle-finger
           path: middle-finger.zip
@@ -37,7 +55,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: middle-finger
       - run: gh release create "$GITHUB_REF_NAME" middle-finger.zip --repo "$GITHUB_REPOSITORY" --generate-notes
